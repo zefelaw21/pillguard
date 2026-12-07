@@ -1,0 +1,76 @@
+module.exports = {
+  ROLES: {
+    ADMIN: 'ADMIN',
+    PHARMACY_MANAGER: 'PHARMACY_MANAGER',
+    SELLER: 'SELLER',
+  },
+
+  ALERT_PRIORITY: {
+    CRITICAL: 'CRITICAL',
+    HIGH: 'HIGH',
+    MEDIUM: 'MEDIUM',
+    LOW: 'LOW',
+  },
+
+  ALERT_TYPE: {
+    STOCKOUT_IMMINENT: 'STOCKOUT_IMMINENT',
+    LOW_STOCK: 'LOW_STOCK',
+    NEAR_EXPIRY: 'NEAR_EXPIRY',
+    EXPIRED: 'EXPIRED',
+    FAST_MOVING: 'FAST_MOVING',
+    SLOW_MOVING: 'SLOW_MOVING',
+    EXCESS_STOCK: 'EXCESS_STOCK',
+    TRANSFER_REQUEST: 'TRANSFER_REQUEST',
+    TRANSFER_APPROVED: 'TRANSFER_APPROVED',
+    TRANSFER_REJECTED: 'TRANSFER_REJECTED',
+    PURCHASE_RECOMMENDATION: 'PURCHASE_RECOMMENDATION',
+  },
+
+  TRANSFER_STATUS: {
+    PENDING: 'PENDING',
+    APPROVED: 'APPROVED',
+    REJECTED: 'REJECTED',
+    IN_TRANSIT: 'IN_TRANSIT',
+    COMPLETED: 'COMPLETED',
+    CANCELLED: 'CANCELLED',
+  },
+
+  TRANSACTION_TYPE: {
+    PURCHASE: 'PURCHASE',
+    DISTRIBUTION: 'DISTRIBUTION',
+    SALE: 'SALE',
+    TRANSFER_OUT: 'TRANSFER_OUT',
+    TRANSFER_IN: 'TRANSFER_IN',
+    ADJUSTMENT: 'ADJUSTMENT',
+    RETURN: 'RETURN',
+    EXPIRED_REMOVAL: 'EXPIRED_REMOVAL',
+  },
+
+  FORECAST_METHOD: {
+    MOVING_AVG: 'MOVING_AVG',
+    WEIGHTED_AVG: 'WEIGHTED_AVG',
+    LINEAR_REGRESSION: 'LINEAR_REGRESSION',
+  },
+
+  // Stockout risk thresholds (days until stockout)
+  RISK_LEVELS: {
+    CRITICAL: 7,
+    HIGH: 14,
+    MEDIUM: 30,
+    LOW: Infinity,
+  },
+
+  // Expiry warning thresholds (days until expiry)
+  EXPIRY_THRESHOLDS: {
+    EXPIRED: 0,
+    CRITICAL: 30,
+    HIGH: 60,
+    MEDIUM: 90,
+  },
+
+  // Minimum safe stock reserve (days of supply to keep after transfer)
+  MIN_RESERVE_DAYS: 14,
+
+  // Distributor pharmacy ID key (stored in env or as a well-known record)
+  DISTRIBUTOR_ID_KEY: 'DISTRIBUTOR',
+};

@@ -1,0 +1,432 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Role {
+  ADMIN        // Main distributor / system admin
+  PHARMACY_MANAGER
+  SELLER
+}
+
+enum TransferStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+}
+
+enum AlertPriority {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AlertType {
+  STOCKOUT_IMMINENT
+  LOW_STOCK
+  NEAR_EXPIRY
+  EXPIRED
+  FAST_MOVING
+  SLOW_MOVING
+  EXCESS_STOCK
+  TRANSFER_REQUEST
+  TRANSFER_APPROVED
+  TRANSFER_REJECTED
+  PURCHASE_RECOMMENDATION
+}
+
+enum TransactionType {
+  PURCHASE          // Bought from supplier
+  DISTRIBUTION      // Distributor → Pharmacy
+  SALE              // Sold to customer
+  TRANSFER_OUT      // Sent to another pharmacy
+  TRANSFER_IN       // Received from another pharmacy
+  ADJUSTMENT        // Manual stock correction
+  RETURN            // Returned to distributor/supplier
+  EXPIRED_REMOVAL   // Removed expired stock
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  password     String
+  role         Role
+  pharmacyId   String?  // null for ADMIN/distributor
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  pharmacy              Pharmacy?             @relation(fields: [pharmacyId], references: [id])
+  stockTransactions     StockTransaction[]
+  dailySales            DailySale[]
+  transferRequestsSent  TransferRequest[]     @relation("RequesterUser")
+  auditLogs             AuditLog[]
+  alerts                Alert[]
+  chatConversations     ChatConversation[]
+  refreshTokens         RefreshToken[]
+
+  @@index([pharmacyId])
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([token])
+  @@index([userId])
+}
+
+// ─────────────────────────────────────────────
+// PHARMACIES
+// ─────────────────────────────────────────────
+
+model Pharmacy {
+  id        String   @id @default(uuid())
+  name      String
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users                User[]
+  medicineBatches      MedicineBatch[]
+  stockTransactions    StockTransaction[]
+  dailySales           DailySale[]
+  transfersRequested   TransferRequest[]  @relation("RequesterPharmacy")
+  transfersSupplying   TransferRequest[]  @relation("SupplierPharmacy")
+  alerts               Alert[]
+  predictions          Prediction[]
+  parLevels            ParLevel[]
+  predictionOutcomes   PredictionOutcome[]
+
+  @@index([name])
+}
+
+// ─────────────────────────────────────────────
+// MEDICINES (master catalogue)
+// ─────────────────────────────────────────────
+
+model Medicine {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  genericName String?
+  category    String?
+  unit        String   @default("units") // tablets, ml, etc.
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  batches          MedicineBatch[]
+  dailySales       DailySale[]
+  transferItems    TransferItem[]
+  predictions      Prediction[]
+  alerts           Alert[]
+  parLevels        ParLevel[]
+  predictionOutcomes PredictionOutcome[]
+
+  @@index([name])
+}
+
+// ─────────────────────────────────────────────
+// MEDICINE BATCHES (each purchase = one batch)
+// Different expiry dates are stored separately (FEFO)
+// ─────────────────────────────────────────────
+
+model MedicineBatch {
+  id               String   @id @default(uuid())
+  medicineId       String
+  pharmacyId       String   // null = distributor (use a fixed distributor pharmacy record)
+  batchNumber      String?
+  expiryDate       DateTime
+  quantity         Int      // current available quantity
+  initialQuantity  Int      // quantity when batch was registered
+  costPerUnit      Float?
+  registeredById   String?
+  notes            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  medicine          Medicine           @relation(fields: [medicineId], references: [id])
+  pharmacy          Pharmacy           @relation(fields: [pharmacyId], references: [id])
+  stockTransactions StockTransaction[]
+  transferItems     TransferItem[]
+
+  @@index([medicineId, pharmacyId])
+  @@index([expiryDate])
+  @@index([pharmacyId])
+}
+
+// ─────────────────────────────────────────────
+// STOCK TRANSACTIONS — every inventory movement
+// ─────────────────────────────────────────────
+
+model StockTransaction {
+  id              String          @id @default(uuid())
+  batchId         String
+  pharmacyId      String
+  medicineId      String?         // denormalized for fast queries
+  type            TransactionType
+  quantity        Int             // positive = in, negative = out
+  quantityBefore  Int
+  quantityAfter   Int
+  reference       String?         // e.g. transfer request ID, sale ID
+  notes           String?
+  createdById     String?
+  createdAt       DateTime        @default(now())
+
+  batch       MedicineBatch @relation(fields: [batchId], references: [id])
+  pharmacy    Pharmacy      @relation(fields: [pharmacyId], references: [id])
+  createdBy   User?         @relation(fields: [createdById], references: [id])
+
+  @@index([pharmacyId, createdAt])
+  @@index([batchId])
+  @@index([type])
+}
+
+// ─────────────────────────────────────────────
+// DAILY SALES — recorded by sellers
+// ─────────────────────────────────────────────
+
+model DailySale {
+  id          String   @id @default(uuid())
+  pharmacyId  String
+  medicineId  String
+  soldById    String?
+  quantity    Int
+  saleDate    DateTime @default(now())
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  pharmacy  Pharmacy  @relation(fields: [pharmacyId], references: [id])
+  medicine  Medicine  @relation(fields: [medicineId], references: [id])
+  soldBy    User?     @relation(fields: [soldById], references: [id])
+
+  @@index([pharmacyId, saleDate])
+  @@index([medicineId, pharmacyId])
+  @@index([saleDate])
+}
+
+// ─────────────────────────────────────────────
+// TRANSFER REQUESTS
+// ─────────────────────────────────────────────
+
+model TransferRequest {
+  id               String         @id @default(uuid())
+  requesterPharmacyId String
+  supplierPharmacyId  String?     // null = comes from distributor
+  requestedById    String
+  status           TransferStatus @default(PENDING)
+  notes            String?
+  reviewedAt       DateTime?
+  reviewNotes      String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  requesterPharmacy Pharmacy       @relation("RequesterPharmacy", fields: [requesterPharmacyId], references: [id])
+  supplierPharmacy  Pharmacy?      @relation("SupplierPharmacy", fields: [supplierPharmacyId], references: [id])
+  requestedBy       User           @relation("RequesterUser", fields: [requestedById], references: [id])
+  items             TransferItem[]
+
+  @@index([requesterPharmacyId])
+  @@index([supplierPharmacyId])
+  @@index([status])
+}
+
+model TransferItem {
+  id               String  @id @default(uuid())
+  transferRequestId String
+  medicineId       String
+  batchId          String?
+  requestedQty     Int
+  approvedQty      Int?
+  sentQty          Int?
+  receivedQty      Int?
+
+  transferRequest TransferRequest @relation(fields: [transferRequestId], references: [id], onDelete: Cascade)
+  medicine        Medicine        @relation(fields: [medicineId], references: [id])
+  batch           MedicineBatch?  @relation(fields: [batchId], references: [id])
+
+  @@index([transferRequestId])
+}
+
+// ─────────────────────────────────────────────
+// AI PREDICTIONS
+// ─────────────────────────────────────────────
+
+model Prediction {
+  id                String   @id @default(uuid())
+  pharmacyId        String
+  medicineId        String
+  forecastType      String   // STOCKOUT, DEMAND, EXPIRY_RISK
+  predictedValue    Float
+  unit              String   // "days", "units", "date"
+  forecastDate      DateTime // when stockout is expected
+  horizonDays       Int
+  method            String   // MOVING_AVG, WEIGHTED_AVG, LINEAR_REGRESSION
+  avgDailySales     Float
+  currentStock      Int
+  confidenceLevel   Float?   // 0-1
+  dataPointsUsed    Int
+  insufficientData  Boolean  @default(false)
+  notes             String?
+  generatedAt       DateTime @default(now())
+
+  pharmacy  Pharmacy  @relation(fields: [pharmacyId], references: [id])
+  medicine  Medicine  @relation(fields: [medicineId], references: [id])
+
+  @@index([pharmacyId, medicineId])
+  @@index([generatedAt])
+}
+
+// ─────────────────────────────────────────────
+// ALERTS / NOTIFICATIONS
+// ─────────────────────────────────────────────
+
+model Alert {
+  id          String        @id @default(uuid())
+  userId      String?       // null = broadcast to role
+  pharmacyId  String?
+  medicineId  String?
+  type        AlertType
+  priority    AlertPriority
+  title       String
+  message     String
+  isRead      Boolean       @default(false)
+  isDismissed Boolean       @default(false)
+  metadata    Json?         // extra data (batch id, days remaining, etc.)
+  createdAt   DateTime      @default(now())
+
+  user     User?     @relation(fields: [userId], references: [id])
+  pharmacy Pharmacy? @relation(fields: [pharmacyId], references: [id])
+  medicine Medicine? @relation(fields: [medicineId], references: [id])
+
+  @@index([userId, isRead])
+  @@index([pharmacyId, isRead])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────
+// AI CHATBOT
+// ─────────────────────────────────────────────
+
+model ChatConversation {
+  id         String   @id @default(uuid())
+  userId     String
+  title      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id])
+  messages ChatMessage[]
+
+  @@index([userId])
+}
+
+model ChatMessage {
+  id             String   @id @default(uuid())
+  conversationId String
+  role           String   // "user" or "assistant"
+  content        String
+  contextData    Json?    // the inventory data snapshot used for this response
+  createdAt      DateTime @default(now())
+
+  conversation ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+}
+
+// ─────────────────────────────────────────────
+// AUDIT LOG
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  action     String
+  entity     String
+  entityId   String?
+  oldValues  Json?
+  newValues  Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+}
+
+// ─────────────────────────────────────────────
+// PAR LEVELS — per pharmacy, per medicine
+// Defines minimum stock, reorder quantity, and
+// supplier lead time so alerts fire early enough.
+// ─────────────────────────────────────────────
+
+model ParLevel {
+  id              String   @id @default(uuid())
+  pharmacyId      String
+  medicineId      String
+  minQuantity     Int      // Safety stock — never go below this
+  reorderQuantity Int      // How much to order when triggered
+  leadTimeDays    Int      @default(3)  // Days between placing order and receiving it
+  autoApproveTransferUnder Int? // If set, auto-approve transfers under this qty
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  pharmacy Pharmacy @relation(fields: [pharmacyId], references: [id])
+  medicine Medicine @relation(fields: [medicineId], references: [id])
+
+  @@unique([pharmacyId, medicineId])
+  @@index([pharmacyId])
+}
+
+// ─────────────────────────────────────────────
+// PREDICTION OUTCOMES — tracks forecast accuracy
+// ─────────────────────────────────────────────
+
+model PredictionOutcome {
+  id               String    @id @default(uuid())
+  predictionId     String
+  pharmacyId       String
+  medicineId       String
+  predictedDays    Float     // What the model said
+  actualDays       Float?    // What actually happened (filled later)
+  predictedStockoutDate DateTime
+  actualStockoutDate    DateTime?
+  errorPercent     Float?    // |predicted - actual| / actual * 100
+  method           String
+  recordedAt       DateTime  @default(now())
+  resolvedAt       DateTime?
+
+  pharmacy Pharmacy @relation(fields: [pharmacyId], references: [id])
+  medicine Medicine @relation(fields: [medicineId], references: [id])
+
+  @@index([pharmacyId, medicineId])
+  @@index([recordedAt])
+}
